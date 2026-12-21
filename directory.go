@@ -2,7 +2,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -23,6 +25,8 @@ const limit = 100
 type Device struct {
 	Name        string `json:"name"`
 	Address     string `json:"address"`
+	VPN         string `json:"vpn,omitempty"`
+	WAN         string `json:"wan,omitempty"`
 	Model       string `json:"model,omitempty"`
 	Group       string `json:"group,omitempty"`
 	Note        string `json:"note,omitempty"`
@@ -34,11 +38,12 @@ type Directory struct {
 	Devices  []Device `json:"devices"`
 }
 type Observation struct {
-	Status   string `json:"status"`
-	LastSeen int64  `json:"lastSeen,omitempty"`
-	Failures int    `json:"failures"`
-	next     time.Time
-	checking bool
+	Status      string `json:"status"`
+	LastSeen    int64  `json:"lastSeen,omitempty"`
+	Failures    int    `json:"failures"`
+	next        time.Time
+	lastAddress string
+	checking    bool
 }
 type Manager struct {
 	mu     sync.Mutex
@@ -54,6 +59,10 @@ var label = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 var identity = regexp.MustCompile("^[a-f0-9]{16}$")
 
 func localIP(ip netip.Addr) bool { return ip.IsPrivate() && ip.Is4() && ip.As4()[3] != 255 }
+
+var sharedRange = netip.MustParsePrefix("100.64.0.0/10")
+
+func vpnIP(ip netip.Addr) bool { return localIP(ip) || sharedRange.Contains(ip) }
 func validDNS(name string) bool {
 	if len(name) > 253 || !strings.HasSuffix(name, ".local") {
 		return false
@@ -66,10 +75,13 @@ func validDNS(name string) bool {
 	return true
 }
 func canonical(raw string) (string, error) {
-	invalid := errors.New("Use a private IPv4 address or a .local name with HTTPS")
+	return endpoint(raw, "LAN")
+}
+func endpoint(raw, kind string) (string, error) {
+	invalid := errors.New("Invalid " + kind + " HTTPS address or port")
 	s := strings.ToLower(strings.TrimSpace(raw))
 	s = strings.TrimPrefix(s, "https://")
-	if strings.ContainsAny(s, "?#@%\\") {
+	if strings.ContainsAny(s, "[]?#@%\\") {
 		return "", invalid
 	}
 	u, err := url.Parse("https://" + s)
@@ -78,7 +90,23 @@ func canonical(raw string) (string, error) {
 	}
 	host := u.Hostname()
 	ip, err := netip.ParseAddr(host)
-	if (err != nil || !localIP(ip)) && !validDNS(host) {
+	valid := false
+	switch kind {
+	case "LAN":
+		valid = localIP(ip) || validDNS(host)
+	case "mDNS":
+		valid = validDNS(host)
+	case "VPN":
+		valid = vpnIP(ip)
+	case "WAN":
+		parts := strings.Split(host, ".")
+		last := parts[len(parts)-1]
+		valid = len(host) <= 253 && len(parts) > 1 && last != "local" && last != "localhost" && len(last) >= 2 && strings.Trim(last, "abcdefghijklmnopqrstuvwxyz") == ""
+		for _, part := range parts {
+			valid = valid && label.MatchString(part)
+		}
+	}
+	if !valid {
 		return "", invalid
 	}
 	if u.Port() != "" {
@@ -92,6 +120,29 @@ func canonical(raw string) (string, error) {
 	}
 	return host, nil
 }
+func (d Device) probeAddress() string {
+	if d.Address != "" {
+		return d.Address
+	}
+	if d.Hostname != "" {
+		return d.Hostname
+	}
+	if d.VPN != "" {
+		return d.VPN
+	}
+	return d.WAN
+}
+
+// Browser preferences only need an opaque identifier, independent of the alias.
+func (d Device) preferenceKey() string {
+	id := d.DiscoveryID
+	if id == "" {
+		id = d.probeAddress()
+	}
+
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:16])
+}
 func validate(devices []Device) error {
 	if devices == nil || len(devices) > limit {
 		return errors.New("Invalid directory or more than 100 entries")
@@ -99,18 +150,32 @@ func validate(devices []Device) error {
 	seen := map[string]bool{}
 	for i := range devices {
 		d := &devices[i]
-		addr, err := canonical(d.Address)
-		if err != nil {
-			return err
+		for _, field := range []struct {
+			kind  string
+			value *string
+		}{{"LAN", &d.Address}, {"mDNS", &d.Hostname}, {"VPN", &d.VPN}, {"WAN", &d.WAN}} {
+			if strings.TrimSpace(*field.value) == "" {
+				*field.value = ""
+				continue
+			}
+			v, err := endpoint(*field.value, field.kind)
+			if err != nil {
+				return err
+			}
+			*field.value = v
 		}
-		d.Address = addr
+		addr := d.probeAddress()
+
+		if addr == "" {
+			return errors.New("Provide at least one address")
+		}
 		d.Name = strings.TrimSpace(d.Name)
 		if d.Name == "" {
 			d.Name = addr
 		}
 		if len(d.Name) > 128 || len(d.Model) > 64 || len(d.Note) > 512 || len(d.Group) > 128 ||
 			strings.IndexFunc(d.Name+d.Model+d.Note+d.Group, unicode.IsControl) >= 0 ||
-			d.DiscoveryID != "" && !identity.MatchString(d.DiscoveryID) || d.Hostname != "" && !validDNS(d.Hostname) {
+			d.DiscoveryID != "" && !identity.MatchString(d.DiscoveryID) {
 			return errors.New("Invalid device details")
 		}
 		if seen[addr] || d.DiscoveryID != "" && seen[d.DiscoveryID] {
@@ -170,8 +235,8 @@ func (m *Manager) save(d Directory) error {
 	m.dir = d
 	keep := make(map[string]*Observation)
 	for _, dev := range d.Devices {
-		if s := m.states[dev.Address]; s != nil {
-			keep[dev.Address] = s
+		if s := m.states[dev.probeAddress()]; s != nil {
+			keep[dev.probeAddress()] = s
 		}
 	}
 	m.states = keep

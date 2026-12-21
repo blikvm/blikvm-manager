@@ -3,7 +3,7 @@ package main
 
 import (
 	"context"
-	_ "embed"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,9 +15,6 @@ import (
 	"syscall"
 	"time"
 )
-
-//go:embed index.html
-var page string
 
 type Request struct {
 	Action    string    `json:"action"`
@@ -37,8 +34,6 @@ func (m *Manager) rpc(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch q.Action {
-	case "ui":
-		result = map[string]string{"html": page}
 	case "save":
 		err = m.save(q.Directory)
 		if err == nil {
@@ -106,7 +101,7 @@ func run() error {
 	if !filepath.IsAbs(state) || !filepath.IsAbs(dir) || len(os.Args) != 2 {
 		return errors.New("App Center action and absolute state/runtime paths required")
 	}
-	socket := filepath.Join(dir, "manager.sock")
+	socket := filepath.Join(dir, "ui.sock")
 	switch os.Args[1] {
 	case "serve":
 		return serve(state, socket)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http/httptest"
+
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,7 +62,7 @@ func TestObservation(t *testing.T) {
 	var s Observation
 	now := time.Unix(123, 0)
 	s.record("online", now)
-	for _, want := range []string{"retry", "retry", "unreachable"} {
+	for _, want := range []string{"online", "online", "offline"} {
 		now = now.Add(10 * time.Second)
 		s.record("failed", now)
 		if s.Status != want || s.LastSeen != 123 {
@@ -71,8 +72,8 @@ func TestObservation(t *testing.T) {
 	if s.next.Sub(now) != 30*time.Second {
 		t.Fatal(s)
 	}
-	s.record("untrusted", now)
-	if s.Status != "untrusted" || s.Failures != 0 || s.LastSeen != 123 {
+	s.record("unresolved", now)
+	if s.Status != "offline" || s.Failures != 4 || s.LastSeen != 123 {
 		t.Fatal(s)
 	}
 	s.record("online", now)
@@ -101,7 +102,7 @@ func TestRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.db.Close()
-	for input, code := range map[string]int{`{"action":"list"}`: 200, `{"action":"ui"}`: 200, `{"action":"refresh"}`: 200, `{"action":"delete"}`: 400, `{"action":"list","password":"no"}`: 400, `{"action":"save","directory":{"revision":0,"devices":[]}}`: 200, `{}{}`: 400} {
+	for input, code := range map[string]int{`{"action":"list"}`: 200, `{"action":"ui"}`: 400, `{"action":"refresh"}`: 200, `{"action":"delete"}`: 400, `{"action":"list","password":"no"}`: 400, `{"action":"save","directory":{"revision":0,"devices":[]}}`: 200, `{}{}`: 400} {
 		w := httptest.NewRecorder()
 		m.rpc(w, httptest.NewRequest("POST", "/rpc", strings.NewReader(input)))
 		if w.Code != code || code == 200 && !json.Valid(w.Body.Bytes()) {
@@ -123,5 +124,13 @@ func TestNameCache(t *testing.T) {
 	}
 	if c.probe(t.Context(), "127.0.0.1") != "blocked" {
 		t.Fatal("non-LAN probe")
+	}
+}
+
+func TestInitialFailure(t *testing.T) {
+	var s Observation
+	s.record("failed", time.Now())
+	if s.Status != "offline" || s.LastSeen != 0 {
+		t.Fatal(s)
 	}
 }

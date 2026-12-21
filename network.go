@@ -3,14 +3,10 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"encoding/json"
+
 	"errors"
-	"io"
-	"net"
-	"net/http"
 	"net/netip"
-	"net/url"
+
 	"sort"
 	"strings"
 	"sync"
@@ -112,67 +108,22 @@ func (c *nameCache) resolve(ctx context.Context, host string) (netip.Addr, error
 	return netip.ParseAddr(c.byName[host])
 }
 
-// Resolve once and dial only the checked address. No proxy, credentials or redirects.
-func (c *nameCache) probe(ctx context.Context, address string) string {
-	u, err := url.Parse("https://" + address)
-	if err != nil {
-		return "unknown"
-	}
-	ip, err := c.resolve(ctx, u.Hostname())
-	if err != nil {
-		return "unresolved"
-	}
-
-	if !localIP(ip) {
-		return "blocked"
-	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), port))
-		}}
-	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, "GET", u.String()+"/healthz", nil)
-	if err != nil {
-		return "unknown"
-	}
-	resp, err := tr.RoundTrip(req)
-	if err != nil {
-		var cert *tls.CertificateVerificationError
-		if errors.As(err, &cert) {
-			return "untrusted"
-		}
-		return "failed"
-	}
-	defer resp.Body.Close()
-	var h struct {
-		OK     bool   `json:"ok"`
-		Uptime *int64 `json:"uptimeSec"`
-	}
-	if resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 32768)).Decode(&h) == nil && h.OK && h.Uptime != nil {
-		return "online"
-	}
-	return "reachable"
-}
 func (s *Observation) record(result string, now time.Time) {
-	s.next = now.Add(10 * time.Second)
+	s.next = now.Add(15 * time.Second)
 	s.checking = false
-	if result == "failed" {
-		s.Failures++
-		s.Status = "retry"
-		if s.Failures >= 3 {
-			s.Status = "unreachable"
-			s.next = now.Add(30 * time.Second)
-		}
+	if result == "online" {
+		s.Status = "online"
+		s.LastSeen = now.Unix()
+		s.Failures = 0
 		return
 	}
-	s.Status = result
-	s.Failures = 0
-	if result == "online" {
-		s.LastSeen = now.Unix()
+	s.Failures++
+	// Retain an established online state across two transient failures.
+	if s.Status != "online" || s.Failures >= 3 {
+		s.Status = "offline"
+	}
+	if s.Failures >= 3 {
+		s.next = now.Add(30 * time.Second)
 	}
 }
 
@@ -183,8 +134,15 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 	states := map[string]Observation{}
 	now := time.Now()
 	due := []string{}
-	for _, d := range m.dir.Devices {
-		key := d.Address
+	devices := map[string]Device{}
+	keys := make([]string, len(m.dir.Devices))
+	result := map[string]any{"directory": m.dir, "states": states, "rowKeys": keys}
+	for i, d := range m.dir.Devices {
+		keys[i] = d.preferenceKey()
+		key := d.probeAddress()
+		if key == "" {
+			continue
+		}
 		s := m.states[key]
 		if s == nil {
 			s = &Observation{Status: "unknown"}
@@ -195,6 +153,7 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 				s.next = now
 			}
 			if !now.Before(s.next) {
+				devices[key] = d
 				due = append(due, key)
 			}
 		}
@@ -206,18 +165,22 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 		select {
 		case m.slots <- struct{}{}:
 			s.checking = true
+			device, last := devices[key], s.lastAddress
 			go func() {
 				defer func() { <-m.slots }()
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				result := m.names.probe(ctx, key)
+				success := checkDevice(device, last, m.names.probe)
 				m.mu.Lock()
 				defer m.mu.Unlock()
+				result := "failed"
+				if success != "" {
+					s.lastAddress = success
+					result = "online"
+				}
 				s.record(result, time.Now())
 			}()
 		default:
-			return map[string]any{"directory": m.dir, "states": states}
+			return result
 		}
 	}
-	return map[string]any{"directory": m.dir, "states": states}
+	return result
 }
