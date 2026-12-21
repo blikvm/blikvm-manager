@@ -4,11 +4,8 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
-	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"net/url"
 	"sort"
@@ -130,49 +127,41 @@ func (c *nameCache) probe(ctx context.Context, address string) string {
 	if port == "" {
 		port = "443"
 	}
-	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), port))
-		}}
-	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, "GET", u.String()+"/healthz", nil)
-	if err != nil {
-		return "unknown"
-	}
-	resp, err := tr.RoundTrip(req)
+	return tlsReachability(ctx, u.Hostname(), net.JoinHostPort(ip.String(), port))
+}
+
+// A certificate verification failure proves a TLS endpoint answered. Do not
+// disable verification, retry with weaker settings, or send any HTTP data.
+func tlsReachability(ctx context.Context, host, addr string) string {
+	dialer := tls.Dialer{Config: &tls.Config{ServerName: host}}
+	conn, err := dialer.DialContext(ctx, "tcp4", addr)
 	if err != nil {
 		var cert *tls.CertificateVerificationError
 		if errors.As(err, &cert) {
-			return "untrusted"
+			return "online"
 		}
 		return "failed"
 	}
-	defer resp.Body.Close()
-	var h struct {
-		OK     bool   `json:"ok"`
-		Uptime *int64 `json:"uptimeSec"`
-	}
-	if resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 32768)).Decode(&h) == nil && h.OK && h.Uptime != nil {
-		return "online"
-	}
-	return "reachable"
+	conn.Close()
+	return "online"
 }
+
 func (s *Observation) record(result string, now time.Time) {
 	s.next = now.Add(10 * time.Second)
 	s.checking = false
-	if result == "failed" {
-		s.Failures++
-		s.Status = "retry"
-		if s.Failures >= 3 {
-			s.Status = "unreachable"
-			s.next = now.Add(30 * time.Second)
-		}
+	if result == "online" {
+		s.Status = "online"
+		s.LastSeen = now.Unix()
+		s.Failures = 0
 		return
 	}
-	s.Status = result
-	s.Failures = 0
-	if result == "online" {
-		s.LastSeen = now.Unix()
+	s.Failures++
+	// Retain an established online state across two transient failures.
+	if s.Status != "online" || s.Failures >= 3 {
+		s.Status = "offline"
+	}
+	if s.Failures >= 3 {
+		s.next = now.Add(30 * time.Second)
 	}
 }
 

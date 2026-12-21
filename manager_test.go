@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,7 @@ func TestObservation(t *testing.T) {
 	var s Observation
 	now := time.Unix(123, 0)
 	s.record("online", now)
-	for _, want := range []string{"retry", "retry", "unreachable"} {
+	for _, want := range []string{"online", "online", "offline"} {
 		now = now.Add(10 * time.Second)
 		s.record("failed", now)
 		if s.Status != want || s.LastSeen != 123 {
@@ -71,8 +72,8 @@ func TestObservation(t *testing.T) {
 	if s.next.Sub(now) != 30*time.Second {
 		t.Fatal(s)
 	}
-	s.record("untrusted", now)
-	if s.Status != "untrusted" || s.Failures != 0 || s.LastSeen != 123 {
+	s.record("unresolved", now)
+	if s.Status != "offline" || s.Failures != 4 || s.LastSeen != 123 {
 		t.Fatal(s)
 	}
 	s.record("online", now)
@@ -123,5 +124,23 @@ func TestNameCache(t *testing.T) {
 	}
 	if c.probe(t.Context(), "127.0.0.1") != "blocked" {
 		t.Fatal("non-LAN probe")
+	}
+}
+
+func TestReachabilityWithoutHTTP(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("probe must not send HTTP") }))
+	addr := srv.Listener.Addr().String()
+	defer srv.Close()
+	if got := tlsReachability(t.Context(), "test.local", addr); got != "online" {
+		t.Fatal(got)
+	}
+	srv.Close()
+	if got := tlsReachability(t.Context(), "test.local", addr); got != "failed" {
+		t.Fatal(got)
+	}
+	var s Observation
+	s.record("failed", time.Now())
+	if s.Status != "offline" || s.LastSeen != 0 {
+		t.Fatal(s)
 	}
 }

@@ -111,7 +111,7 @@
     .line span.online {
       color: #047452;
     }
-    .line span.unreachable,
+    .line span.offline,
     #error,
     #issue {
       color: #b13a32;
@@ -260,8 +260,8 @@
         remove: t("Remove", "移除"),
         save: t("Save", "保存"),
         notice: t(
-          "Only verified health checks count as online. Exported files contain private device details.",
-          "在线需通过 HTTPS 健康检查。导出文件包含私有设备信息，请妥善保管。",
+          "Exported files contain private device details.",
+          "导出文件包含私有设备信息，请妥善保管。",
         ),
       };
       for (const [id, word] of Object.entries(words)) $(id).textContent = word;
@@ -270,14 +270,8 @@
     function render() {
       const statuses = {
         online: t("Online", "在线"),
-        untrusted: t("TLS reachable · unverified", "TLS 可达 · 证书未验证"),
-        reachable: t("Web reachable", "Web 可达"),
-        failed: t("Timeout", "超时"),
-        retry: t("Retrying", "重试中"),
-        unreachable: t("Unreachable", "不可达"),
-        unresolved: t("DNS unresolved", "地址未解析"),
-        blocked: t("Address blocked", "地址受限"),
-        unknown: t("Not checked", "待检测"),
+        offline: t("Offline", "离线"),
+        unknown: "…",
       };
       const groups = [
         ...new Set(directory.devices.map((d) => d.group).filter(Boolean)),

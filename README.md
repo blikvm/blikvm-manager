@@ -15,7 +15,7 @@ A local device directory for the BliKVM App Center. **Development preview.** The
 
 The App Center host authenticates administrators. The controller listens on a private Unix socket. The browser requests a list about every 2.5 seconds while visible. Each request starts up to five due checks, without creating a permanent background poller. The nominal interval is 10 seconds per device, longer for large lists. After three transport failures the address is unreachable and the interval increases to 30 seconds. Manual refresh makes entries due.
 
-An HTTPS GET to /healthz must pass certificate verification and return HTTP 200 with ok set to true and an uptimeSec value to count as online. Other HTTP responses only show Web reachability. A self-signed or mismatched certificate is shown as an unverified TLS endpoint. No credentials are sent. Last online records a successful check in this process. A device may be reachable from the browser even if the manager cannot reach it. HDMI, host power and target identity cannot be inferred from a health check.
+Online means the configured TLS endpoint responded, even when the certificate is self-signed. No HTTP request or credentials are sent by the probe. This measures reachability, without establishing device identity, HDMI or power state. A previously online device stays online through two transient failures. Last online is held in memory.
 
 ## Build and test
 
@@ -33,7 +33,7 @@ The build creates a new build/payload directory containing app.json, the static 
 To make a **local test package**, use the [public packaging tool](https://github.com/blikvm/blikvm-apps/tree/1fd296dd3cdddb2db433a32d8e1b49fa901a72d7). With that repository checked out alongside this one, run the following from this directory.
 
 ~~~sh
-go run ../blikvm-apps/tools/package-app.go -payload build/payload -version 0.1.0-dev.1 -min-os 3.1.3 -out build/manager.tar.gz
+go run ../blikvm-apps/tools/package-app.go -payload build/payload -version 0.1.0-dev.2 -min-os 3.1.3 -out build/manager.tar.gz
 ~~~
 
 The local tool creates or reuses a publisher key outside the repository. Keep it private. Verify the package fingerprint before trusting a local publisher. The restricted local app sandbox isolates networking. LAN access on current local builds requires full access, which can run code as root. Only grant it to code you have reviewed. The manifest version floor alone does not guarantee a Manager-compatible host.
