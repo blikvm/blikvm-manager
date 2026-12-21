@@ -445,7 +445,7 @@
       for (const [index, d] of directory.devices.entries()) {
         if ($("group").value && d.group !== $("group").value) continue;
         if (!Object.values(d).join(" ").toLowerCase().includes(query)) continue;
-        const probe = d.address || d.hostname || d.vpn;
+        const probe = d.address || d.hostname || d.vpn || d.wan;
         const s = states[probe] || { status: "unknown" };
         const key =
           rowKeys[index] ||
@@ -725,8 +725,8 @@
             make(
               "p",
               t(
-                "Append these entries? Saving starts local health checks. Duplicates cancel the entire import.",
-                "确认追加以下设备？保存会启动内网检测，重复项会取消整次导入。",
+                "Append these entries? Saving starts HTTPS checks on the listed addresses. Duplicates cancel the entire import.",
+                "确认追加以下设备？保存会启动所列地址的 HTTPS 检测，重复项会取消整次导入。",
               ),
             ),
             ...data.devices.map((d) =>

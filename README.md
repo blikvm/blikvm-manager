@@ -7,16 +7,16 @@ A local device directory for the BliKVM App Center. **Development preview.** The
 ## What it does
 
 * Discover BliKVM announcements over IPv4 mDNS or add a private IPv4 address or advertised .local name with an optional HTTPS port.
-* A device alias stays in Manager. Save LAN, mDNS, VPN (private or 100.64.0.0/10 IPv4) and public DNS entries with optional HTTPS ports. Choose a default network per browser or save a per-device selection in that browser. Changing the default clears individual selections. Checks use the first configured address in LAN, mDNS, VPN order. Public domains are opened only by the browser.
+* A device alias stays in Manager. Save LAN, mDNS, VPN (private or 100.64.0.0/10 IPv4) and public DNS entries with optional HTTPS ports. Choose a default network per browser or save a per-device selection in that browser. Changing the default clears individual selections. Checks start with the last successful address, then try remaining LAN, VPN, mDNS and public entries in order.
 * Organize up to 100 entries by name, group and notes. Edit, search, export or import a directory. Imports append atomically after review. Duplicates and stale revisions are rejected.
 * Check a saved endpoint only while the directory is viewed. Follow a direct HTTPS link to the target and sign in there. No target passwords, tokens, screenshots or remote control commands.
 * Store the directory in local SQLite. Observations are shared across viewers and reset on restart. The embedded UI supports English and Simplified Chinese.
 
 ## How status works
 
-The App Center host authenticates administrators. The controller listens on a private Unix socket. The browser requests a list about every 2.5 seconds while visible. Each request starts up to five due checks, without creating a permanent background poller. The nominal interval is 10 seconds per device, longer for large lists. After three transport failures the address is unreachable and the interval increases to 30 seconds. Manual refresh makes entries due.
+The App Center host authenticates administrators. The controller listens on a private Unix socket. The browser requests a list about every 2.5 seconds while visible. Each request starts up to five due checks, without creating a permanent background poller. The nominal interval is 15 seconds per device, longer for large lists. After three failed rounds the address is unreachable and the interval increases to 30 seconds. Manual refresh makes entries due.
 
-Online means the configured TLS endpoint responded, even when the certificate is self-signed. No HTTP request or credentials are sent by the probe. This measures reachability, without establishing device identity, HDMI or power state. A previously online device stays online through two transient failures. Last online is held in memory.
+Online requires HTTPS GET `/api/v1/updates/liveness` to return HTTP 200 and a valid version and bootId within two seconds per address. Manager sends no credentials and follows no redirects. An absent or incompatible API can look offline. The status measures service availability from Manager, not HDMI or host power. The first failed check starts offline. After a success, three consecutive failed rounds are required to switch to offline.
 
 ## Build and test
 

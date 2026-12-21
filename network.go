@@ -3,11 +3,10 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
+
 	"errors"
-	"net"
 	"net/netip"
-	"net/url"
+
 	"sort"
 	"strings"
 	"sync"
@@ -109,45 +108,8 @@ func (c *nameCache) resolve(ctx context.Context, host string) (netip.Addr, error
 	return netip.ParseAddr(c.byName[host])
 }
 
-// Resolve once and dial only the checked address. No proxy, credentials or redirects.
-func (c *nameCache) probe(ctx context.Context, address string) string {
-	u, err := url.Parse("https://" + address)
-	if err != nil {
-		return "unknown"
-	}
-	ip, err := c.resolve(ctx, u.Hostname())
-	if err != nil {
-		return "unresolved"
-	}
-
-	if !localIP(ip) && !(sharedRange.Contains(ip) && u.Hostname() == ip.String()) {
-		return "blocked"
-	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return tlsReachability(ctx, u.Hostname(), net.JoinHostPort(ip.String(), port))
-}
-
-// A certificate verification failure proves a TLS endpoint answered. Do not
-// disable verification, retry with weaker settings, or send any HTTP data.
-func tlsReachability(ctx context.Context, host, addr string) string {
-	dialer := tls.Dialer{Config: &tls.Config{ServerName: host}}
-	conn, err := dialer.DialContext(ctx, "tcp4", addr)
-	if err != nil {
-		var cert *tls.CertificateVerificationError
-		if errors.As(err, &cert) {
-			return "online"
-		}
-		return "failed"
-	}
-	conn.Close()
-	return "online"
-}
-
 func (s *Observation) record(result string, now time.Time) {
-	s.next = now.Add(10 * time.Second)
+	s.next = now.Add(15 * time.Second)
 	s.checking = false
 	if result == "online" {
 		s.Status = "online"
@@ -172,6 +134,7 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 	states := map[string]Observation{}
 	now := time.Now()
 	due := []string{}
+	devices := map[string]Device{}
 	keys := make([]string, len(m.dir.Devices))
 	result := map[string]any{"directory": m.dir, "states": states, "rowKeys": keys}
 	for i, d := range m.dir.Devices {
@@ -190,6 +153,7 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 				s.next = now
 			}
 			if !now.Before(s.next) {
+				devices[key] = d
 				due = append(due, key)
 			}
 		}
@@ -201,13 +165,17 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 		select {
 		case m.slots <- struct{}{}:
 			s.checking = true
+			device, last := devices[key], s.lastAddress
 			go func() {
 				defer func() { <-m.slots }()
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				result := m.names.probe(ctx, key)
+				success := checkDevice(device, last, m.names.probe)
 				m.mu.Lock()
 				defer m.mu.Unlock()
+				result := "failed"
+				if success != "" {
+					s.lastAddress = success
+					result = "online"
+				}
 				s.record(result, time.Now())
 			}()
 		default:

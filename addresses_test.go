@@ -28,7 +28,7 @@ func TestAccessModes(t *testing.T) {
 	if ds[0].WAN != "kvm.example.org" || ds[0].VPN != "100.64.0.3:8443" || ds[0].Hostname != "node.local:444" || ds[0].Name != "Alias" {
 		t.Fatal(ds)
 	}
-	for i, want := range []string{"192.168.1.2", "aux.local:8443", "10.10.10.10", ""} {
+	for i, want := range []string{"192.168.1.2", "aux.local:8443", "10.10.10.10", "example.org:8888"} {
 		if ds[i].probeAddress() != want {
 			t.Fatal(i)
 		}
@@ -37,11 +37,6 @@ func TestAccessModes(t *testing.T) {
 	ds[2].Name = "New alias"
 	if key != ds[2].preferenceKey() || len(key) != 32 {
 		t.Fatal("unstable key")
-	}
-	m.dir.Devices = ds[3:]
-	m.snapshot(true)
-	if len(m.states) != 0 {
-		t.Fatal("link-only entries scheduled")
 	}
 }
 func TestInvalidAccessModes(t *testing.T) {

@@ -4,8 +4,8 @@ package main
 import (
 	"encoding/json"
 	"net"
-	"net/http"
 	"net/http/httptest"
+
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,17 +127,7 @@ func TestNameCache(t *testing.T) {
 	}
 }
 
-func TestReachabilityWithoutHTTP(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("probe must not send HTTP") }))
-	addr := srv.Listener.Addr().String()
-	defer srv.Close()
-	if got := tlsReachability(t.Context(), "test.local", addr); got != "online" {
-		t.Fatal(got)
-	}
-	srv.Close()
-	if got := tlsReachability(t.Context(), "test.local", addr); got != "failed" {
-		t.Fatal(got)
-	}
+func TestInitialFailure(t *testing.T) {
 	var s Observation
 	s.record("failed", time.Now())
 	if s.Status != "offline" || s.LastSeen != 0 {

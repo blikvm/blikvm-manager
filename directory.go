@@ -38,11 +38,12 @@ type Directory struct {
 	Devices  []Device `json:"devices"`
 }
 type Observation struct {
-	Status   string `json:"status"`
-	LastSeen int64  `json:"lastSeen,omitempty"`
-	Failures int    `json:"failures"`
-	next     time.Time
-	checking bool
+	Status      string `json:"status"`
+	LastSeen    int64  `json:"lastSeen,omitempty"`
+	Failures    int    `json:"failures"`
+	next        time.Time
+	lastAddress string
+	checking    bool
 }
 type Manager struct {
 	mu     sync.Mutex
@@ -126,7 +127,10 @@ func (d Device) probeAddress() string {
 	if d.Hostname != "" {
 		return d.Hostname
 	}
-	return d.VPN
+	if d.VPN != "" {
+		return d.VPN
+	}
+	return d.WAN
 }
 
 // Browser preferences only need an opaque identifier, independent of the alias.
@@ -135,9 +139,7 @@ func (d Device) preferenceKey() string {
 	if id == "" {
 		id = d.probeAddress()
 	}
-	if id == "" {
-		id = d.WAN
-	}
+
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:16])
 }
@@ -163,9 +165,7 @@ func validate(devices []Device) error {
 			*field.value = v
 		}
 		addr := d.probeAddress()
-		if addr == "" {
-			addr = d.WAN
-		}
+
 		if addr == "" {
 			return errors.New("Provide at least one address")
 		}
