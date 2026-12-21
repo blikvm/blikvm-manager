@@ -102,7 +102,7 @@ func TestRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.db.Close()
-	for input, code := range map[string]int{`{"action":"list"}`: 200, `{"action":"ui"}`: 200, `{"action":"refresh"}`: 200, `{"action":"delete"}`: 400, `{"action":"list","password":"no"}`: 400, `{"action":"save","directory":{"revision":0,"devices":[]}}`: 200, `{}{}`: 400} {
+	for input, code := range map[string]int{`{"action":"list"}`: 200, `{"action":"ui"}`: 400, `{"action":"refresh"}`: 200, `{"action":"delete"}`: 400, `{"action":"list","password":"no"}`: 400, `{"action":"save","directory":{"revision":0,"devices":[]}}`: 200, `{}{}`: 400} {
 		w := httptest.NewRecorder()
 		m.rpc(w, httptest.NewRequest("POST", "/rpc", strings.NewReader(input)))
 		if w.Code != code || code == 200 && !json.Valid(w.Body.Bytes()) {

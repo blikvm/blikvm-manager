@@ -1,6 +1,6 @@
 # BliKVM Manager
 
-A local device directory for the BliKVM App Center. **Development preview.** The Manager host bridge is required to open the UI. Installing a package on a stock firmware that lacks the bridge will not add this page. This repository does not publish or install firmware.
+A local device directory for the BliKVM App Center. **Development preview.** App Center standalone UI support is required to open the UI. Installing a package on a stock firmware that lacks the bridge will not add this page. This repository does not publish or install firmware.
 
 [中文说明](README.zh-CN.md) · [License](LICENSE) · [Data handling](SECURITY.md)
 
@@ -34,7 +34,7 @@ The build creates a new build/payload directory containing app.json, the static 
 To make a **local test package**, use the [public packaging tool](https://github.com/blikvm/blikvm-apps/tree/1fd296dd3cdddb2db433a32d8e1b49fa901a72d7). With that repository checked out alongside this one, run the following from this directory.
 
 ~~~sh
-go run ../blikvm-apps/tools/package-app.go -payload build/payload -version 0.1.0-dev.2 -min-os 3.1.3 -out build/manager.tar.gz
+go run ../blikvm-apps/tools/package-app.go -payload build/payload -version 0.1.0-dev.6 -min-os 3.1.3 -out build/manager.tar.gz
 ~~~
 
 The local tool creates or reuses a publisher key outside the repository. Keep it private. Verify the package fingerprint before trusting a local publisher. The restricted local app sandbox isolates networking. LAN access on current local builds requires full access, which can run code as root. Only grant it to code you have reviewed. The manifest version floor alone does not guarantee a Manager-compatible host.
@@ -43,7 +43,7 @@ The local tool creates or reuses a publisher key outside the repository. Keep it
 
 The host supplies absolute BLIKVM_EXTENSION_STATE and BLIKVM_EXTENSION_RUN directories. The controller implements serve, status, config, connect and disconnect. The host starts and stops serve. It must protect both directories, authorize every call, and never expose the socket directly on the network.
 
-A host can implement the UI without importing any Manager code. Send POST /rpc over manager.sock with JSON containing action set to ui. Load the returned html in a sandboxed iframe without same-origin access. Transfer a MessagePort to the frame with the message blikvm-manager. Forward only the allowed JSON requests below over the fixed socket, removing seq. Send back {seq, result} with the decoded reply on the port. Never forward browser authentication headers. The frame uses scripts, downloads and new tabs for direct access. Destroy it when the session ends.
+The signed app.json declares a standalone index.html. Open it from App Center or at `/apps/blikvm-manager/` on hosts with standalone support. A local installation can also use its unique installed ID. The sandbox receives a MessagePort via `blikvm-app-v1`. It sends `{type:"rpc", seq, body:{action, directory}}` and receives `{seq, result}`. Only the JSON body is relayed to POST /rpc on ui.sock in the runtime directory. Preferences use `{type:"preferences", value}` and are scoped to the installed ID. The host supplies theme colors and never forwards browser credentials to the controller.
 
 | Action | Input | Result |
 | --- | --- | --- |

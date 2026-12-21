@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/licenses"
 go mod verify
 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o "$work/bin/controller" .
-cp app.json LICENSE "$work/"
+cp app.json index.html LICENSE "$work/"
 cp "$(go env GOROOT)/LICENSE" "$work/licenses/Go.txt"
 go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . > build/deps.tmp
 sort -u build/deps.tmp > build/modules.tmp

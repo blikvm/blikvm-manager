@@ -145,10 +145,9 @@
     }
     .line {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(
-          0,
-          1fr
-        ) auto auto;
+      grid-template-columns:
+        minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr)
+        auto auto;
       padding: 13px 16px;
       overflow-wrap: anywhere;
     }
@@ -348,7 +347,11 @@
             reject(Error(result?.error || "Unavailable"));
           else resolve(result);
         });
-        port.postMessage({ seq: id, action, directory: data });
+        port.postMessage({
+          type: "rpc",
+          seq: id,
+          body: { action, directory: data },
+        });
       });
     }
     const modes = ["lan", "vpn", "wan", "mdns"];
@@ -356,11 +359,13 @@
     let rowKeys = [];
     function remember() {
       port?.postMessage({
-        action: "setMode",
-        mode: $("mode").value,
-        rows: Object.fromEntries(
-          [...overrides].filter(([key]) => rowKeys.includes(key)),
-        ),
+        type: "preferences",
+        value: {
+          mode: $("mode").value,
+          rows: Object.fromEntries(
+            [...overrides].filter(([key]) => rowKeys.includes(key)),
+          ),
+        },
       });
     }
     function addresses(d) {
@@ -758,7 +763,7 @@
       if (
         port ||
         e.source !== parent ||
-        e.data !== "blikvm-manager" ||
+        e.data !== "blikvm-app-v1" ||
         !e.ports[0]
       )
         return;
@@ -769,8 +774,19 @@
           root.classList.toggle("dark", data.dark);
           for (const [name, value] of Object.entries(data.colors))
             if (value) root.style.setProperty("--" + name, value);
-        } else if (modes.includes(data.mode)) setMode(data.mode, data.rows);
-        else pending.get(data.seq)?.(data.result);
+        } else if (
+          data.type === "preferences" &&
+          modes.includes(data.value?.mode)
+        ) {
+          const rows = Object.fromEntries(
+            Object.entries(data.value.rows || {})
+              .filter(
+                ([key, v]) => /^[a-f0-9]{32}$/.test(key) && modes.includes(v),
+              )
+              .slice(0, 100),
+          );
+          setMode(data.value.mode, rows);
+        } else pending.get(data.seq)?.(data.result);
       };
       load();
       setInterval(() => load(), 2500);
