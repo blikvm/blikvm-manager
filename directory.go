@@ -2,7 +2,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -56,6 +58,10 @@ var label = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 var identity = regexp.MustCompile("^[a-f0-9]{16}$")
 
 func localIP(ip netip.Addr) bool { return ip.IsPrivate() && ip.Is4() && ip.As4()[3] != 255 }
+
+var sharedRange = netip.MustParsePrefix("100.64.0.0/10")
+
+func vpnIP(ip netip.Addr) bool { return localIP(ip) || sharedRange.Contains(ip) }
 func validDNS(name string) bool {
 	if len(name) > 253 || !strings.HasSuffix(name, ".local") {
 		return false
@@ -90,7 +96,7 @@ func endpoint(raw, kind string) (string, error) {
 	case "mDNS":
 		valid = validDNS(host)
 	case "VPN":
-		valid = localIP(ip) || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
+		valid = vpnIP(ip)
 	case "WAN":
 		parts := strings.Split(host, ".")
 		last := parts[len(parts)-1]
@@ -117,7 +123,23 @@ func (d Device) probeAddress() string {
 	if d.Address != "" {
 		return d.Address
 	}
-	return d.Hostname
+	if d.Hostname != "" {
+		return d.Hostname
+	}
+	return d.VPN
+}
+
+// Browser preferences only need an opaque identifier, independent of the alias.
+func (d Device) preferenceKey() string {
+	id := d.DiscoveryID
+	if id == "" {
+		id = d.probeAddress()
+	}
+	if id == "" {
+		id = d.WAN
+	}
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:16])
 }
 func validate(devices []Device) error {
 	if devices == nil || len(devices) > limit {
@@ -141,9 +163,6 @@ func validate(devices []Device) error {
 			*field.value = v
 		}
 		addr := d.probeAddress()
-		if addr == "" {
-			addr = d.VPN
-		}
 		if addr == "" {
 			addr = d.WAN
 		}

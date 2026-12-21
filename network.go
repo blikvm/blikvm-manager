@@ -120,7 +120,7 @@ func (c *nameCache) probe(ctx context.Context, address string) string {
 		return "unresolved"
 	}
 
-	if !localIP(ip) {
+	if !localIP(ip) && !(sharedRange.Contains(ip) && u.Hostname() == ip.String()) {
 		return "blocked"
 	}
 	port := u.Port()
@@ -172,7 +172,10 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 	states := map[string]Observation{}
 	now := time.Now()
 	due := []string{}
-	for _, d := range m.dir.Devices {
+	keys := make([]string, len(m.dir.Devices))
+	result := map[string]any{"directory": m.dir, "states": states, "rowKeys": keys}
+	for i, d := range m.dir.Devices {
+		keys[i] = d.preferenceKey()
 		key := d.probeAddress()
 		if key == "" {
 			continue
@@ -208,8 +211,8 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 				s.record(result, time.Now())
 			}()
 		default:
-			return map[string]any{"directory": m.dir, "states": states}
+			return result
 		}
 	}
-	return map[string]any{"directory": m.dir, "states": states}
+	return result
 }

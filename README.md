@@ -7,7 +7,7 @@ A local device directory for the BliKVM App Center. **Development preview.** The
 ## What it does
 
 * Discover BliKVM announcements over IPv4 mDNS or add a private IPv4 address or advertised .local name with an optional HTTPS port.
-* A device alias stays in Manager. Save LAN, mDNS, VPN (private or 100.64.0.0/10 IPv4) and public DNS entries with optional HTTPS ports. Choose a default network per browser or switch one row temporarily. Checks use LAN or, if absent, mDNS. VPN and public links are opened only by the browser.
+* A device alias stays in Manager. Save LAN, mDNS, VPN (private or 100.64.0.0/10 IPv4) and public DNS entries with optional HTTPS ports. Choose a default network per browser or save a per-device selection in that browser. Changing the default clears individual selections. Checks use the first configured address in LAN, mDNS, VPN order. Public domains are opened only by the browser.
 * Organize up to 100 entries by name, group and notes. Edit, search, export or import a directory. Imports append atomically after review. Duplicates and stale revisions are rejected.
 * Check a saved endpoint only while the directory is viewed. Follow a direct HTTPS link to the target and sign in there. No target passwords, tokens, screenshots or remote control commands.
 * Store the directory in local SQLite. Observations are shared across viewers and reset on restart. The embedded UI supports English and Simplified Chinese.
