@@ -1,6 +1,6 @@
 # BliKVM Manager
 
-A local device directory for the BliKVM App Center. **Development preview.** App Center standalone UI support is required to open the UI. Installing a package on a stock firmware that lacks the bridge will not add this page. This repository does not publish or install firmware.
+BliKVM Manager is a local device directory for Pi 4B / CM4 (bcm2711), V4 (sun50i) and RV1126B. Install the [official package](https://github.com/blikvm/blikvm-apps/releases/tag/blikvm-manager-v0.1.0) from App Center on the managing device. It requires System 3.1.3 or later and BliKVM App 3.1.4-dev.2026122105 or later with standalone pages. App 3.1.3 cannot open Manager. Managed devices need no plugin.
 
 [中文说明](README.zh-CN.md) · [License](LICENSE) · [Data handling](SECURITY.md)
 

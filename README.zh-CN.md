@@ -1,6 +1,6 @@
 # BliKVM Manager 多机管理
 
-这是面向 BliKVM 应用中心的开源插件开发预览版。管理机需要支持应用中心的独立页面。启用后从应用中心打开，或访问 `/apps/blikvm-manager/`。被管理设备无须安装该插件。
+BliKVM Manager 是应用中心的开源设备管理插件，支持 Pi 4B / CM4（bcm2711）、V4（sun50i）和 RV1126B。管理机需要系统 3.1.3 或更高版本，且 BliKVM 主应用至少为 3.1.4-dev.2026122105。主应用 3.1.3 无法打开独立页面。在应用中心安装[官方包](https://github.com/blikvm/blikvm-apps/releases/tag/blikvm-manager-v0.1.0)后，从应用中心打开或访问 `/apps/blikvm-manager/`。被管理设备无须安装插件。
 
 ## 功能
 
