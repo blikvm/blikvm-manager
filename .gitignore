@@ -1,0 +1,11 @@
+/build/
+/state/
+/run/
+/controller
+*.sqlite*
+*.db*
+*.pem
+*.key
+*.tar.gz
+.env*
+devices*.json

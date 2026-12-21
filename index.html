@@ -1,0 +1,570 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  />
+  <title>BliKVM Manager</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 1280px;
+      background: #f5f7fb;
+      color: #14314a;
+      font:
+        14px/1.6 system-ui,
+        sans-serif;
+      padding: 28px 4%;
+    }
+    header,
+    nav,
+    .line,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 24px;
+    }
+    header strong {
+      font-size: 22px;
+    }
+    small,
+    footer {
+      color: #64788d;
+    }
+    footer {
+      margin: 18px 0;
+    }
+    input,
+    button,
+    select,
+    a {
+      border: 1px solid #d3dfea;
+      font: inherit;
+      background: white;
+      color: inherit;
+      padding: 8px 12px;
+      border-radius: 8px;
+      max-width: 100%;
+      min-width: 0;
+    }
+    button,
+    a {
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    a {
+      text-decoration: none;
+      color: #1565af;
+    }
+    button:hover,
+    a:hover {
+      border-color: #1988dd;
+    }
+    button:disabled {
+      cursor: wait;
+      opacity: 0.6;
+    }
+    .primary {
+      background: #105fae;
+      color: white;
+      border-color: transparent;
+    }
+    nav {
+      margin-bottom: 16px;
+    }
+    #q {
+      flex: 1;
+      min-width: 180px;
+    }
+    #rows {
+      background: white;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .line {
+      display: grid;
+      grid-template-columns: 1.3fr 1.2fr 1fr auto auto;
+      padding: 14px 18px;
+      border-bottom: 1px solid #edf1f5;
+      overflow-wrap: anywhere;
+    }
+    .line small {
+      display: block;
+    }
+    .line b {
+      font-size: 15px;
+    }
+    .line span {
+      font-size: 13px;
+      color: #906217;
+    }
+    .line span.online {
+      color: #047452;
+    }
+    .line span.unreachable,
+    #error,
+    #issue {
+      color: #b13a32;
+    }
+    #count {
+      margin-right: auto;
+    }
+    dialog {
+      width: min(92vw, 450px);
+      color: inherit;
+      border: 0;
+      border-radius: 14px;
+      padding: 22px;
+      box-shadow: 0 20px 70px #183b5326;
+    }
+    dialog::backdrop {
+      background: #0b1c3466;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0 0 12px;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    label.pick {
+      display: block;
+      padding: 10px;
+      background: #f3f8fd;
+    }
+    dialog nav {
+      margin: 15px 0 0;
+    }
+    #remove {
+      margin-left: auto;
+      color: #b13a32;
+    }
+    #empty {
+      padding: 55px 12px;
+      text-align: center;
+    }
+    #issue,
+    #error {
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 680px) {
+      .line {
+        grid-template-columns: 1fr auto;
+      }
+      .line span {
+        grid-column: 1/3;
+      }
+      .line a {
+        grid-column: 1;
+        text-align: center;
+      }
+      header {
+        margin-top: 8px;
+      }
+      body {
+        padding: 20px 12px;
+      }
+    }
+  </style>
+  <header>
+    <strong>BliKVM Manager</strong><small id="count"></small
+    ><button id="lang">中文</button>
+  </header>
+  <nav>
+    <input type="search" id="q" /><select id="group"></select
+    ><button id="refresh"></button><button id="scan"></button
+    ><button id="add" class="primary"></button>
+  </nav>
+  <p role="alert" id="error"></p>
+  <div id="rows"></div>
+  <footer>
+    <button id="export"></button><button id="import"></button
+    ><input type="file" accept=".json" id="file" hidden /><small
+      id="notice"
+    ></small>
+  </footer>
+  <dialog id="modal">
+    <h2 id="heading"></h2>
+    <div id="fields"></div>
+    <div role="alert" id="issue"></div>
+    <nav>
+      <button id="cancel"></button><button id="save" class="primary"></button
+      ><button id="remove"></button>
+    </nav>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const make = (tag, text) => {
+      const e = document.createElement(tag);
+      e.textContent = text;
+      return e;
+    };
+    let zh = navigator.language.startsWith("zh"),
+      port,
+      seq = 0,
+      directory = { revision: 0, devices: [] },
+      states = {},
+      busy = false;
+    const pending = new Map(),
+      t = (en, cn) => (zh ? cn : en);
+    function rpc(action, data) {
+      if (!port) return Promise.reject(Error("Manager unavailable"));
+      return new Promise((resolve, reject) => {
+        const id = ++seq;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(
+            Error(
+              t(
+                "Timed out. Reload to verify changes.",
+                "请求超时，请刷新确认结果。",
+              ),
+            ),
+          );
+        }, 9000);
+        pending.set(id, (result) => {
+          clearTimeout(timer);
+          pending.delete(id);
+          if (!result || result.error)
+            reject(Error(result?.error || "Unavailable"));
+          else resolve(result);
+        });
+        port.postMessage({ seq: id, action, directory: data });
+      });
+    }
+    function labels() {
+      document.documentElement.lang = zh ? "zh-CN" : "en";
+      $("q").placeholder = t("Search name, IP or notes", "搜索名称、IP 或备注");
+      $("q").ariaLabel = $("q").placeholder;
+      $("group").ariaLabel = t("Group", "分组");
+      const words = {
+        lang: zh ? "English" : "中文",
+        refresh: t("Refresh", "刷新"),
+        scan: t("Discover", "发现设备"),
+        add: t("+ Add device", "＋ 添加设备"),
+        export: t("Export", "导出"),
+        import: t("Import", "导入"),
+        cancel: t("Cancel", "取消"),
+        remove: t("Remove", "移除"),
+        save: t("Save", "保存"),
+        notice: t(
+          "Only verified health checks count as online. Exported files contain private device details.",
+          "在线需通过 HTTPS 健康检查。导出文件包含私有设备信息，请妥善保管。",
+        ),
+      };
+      for (const [id, word] of Object.entries(words)) $(id).textContent = word;
+      render();
+    }
+    function render() {
+      const statuses = {
+        online: t("Online", "在线"),
+        untrusted: t("TLS reachable · unverified", "TLS 可达 · 证书未验证"),
+        reachable: t("Web reachable", "Web 可达"),
+        failed: t("Timeout", "超时"),
+        retry: t("Retrying", "重试中"),
+        unreachable: t("Unreachable", "不可达"),
+        unresolved: t("DNS unresolved", "地址未解析"),
+        blocked: t("Address blocked", "地址受限"),
+        unknown: t("Not checked", "待检测"),
+      };
+      const groups = [
+        ...new Set(directory.devices.map((d) => d.group).filter(Boolean)),
+      ].sort();
+      const g = $("group").value;
+      $("group").replaceChildren(
+        new Option(t("All groups", "全部分组"), ""),
+        ...groups.map((a) => new Option(a, a)),
+      );
+      if (groups.includes(g)) $("group").value = g;
+      const query = $("q").value.trim().toLowerCase();
+      const rows = [];
+      for (const d of directory.devices) {
+        if ($("group").value && d.group !== $("group").value) continue;
+        if (!Object.values(d).join(" ").toLowerCase().includes(query)) continue;
+        const s = states[d.address] || { status: "unknown" };
+        const row = make("div", "");
+        row.className = "line";
+        const name = make("div", "");
+        name.append(
+          make("b", d.name),
+          make("small", [d.model, d.group, d.note].filter(Boolean).join(" · ")),
+        );
+        const addr = make("div", d.address);
+        addr.append(make("small", d.hostname || ""));
+        const status = make("span", statuses[s.status]);
+        status.className = s.status;
+        if (s.lastSeen)
+          status.append(
+            make(
+              "small",
+              t("Last online ", "上次在线 ") +
+                new Date(s.lastSeen * 1000).toLocaleString(),
+            ),
+          );
+        const link = make("a", t("Open ↗", "进入 ↗"));
+        link.href = "https://" + d.address + "/";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        const edit = make("button", t("Edit", "编辑"));
+        edit.onclick = () => editor(d);
+        row.append(name, addr, status, link, edit);
+        rows.push(row);
+      }
+      $("count").textContent =
+        rows.length +
+        " / " +
+        directory.devices.length +
+        t(" devices", " 台设备");
+      $("rows").replaceChildren(...rows);
+      if (!rows.length) {
+        const empty = make(
+          "div",
+          directory.devices.length
+            ? t("No matches", "没有匹配的设备")
+            : t(
+                "Discover devices or add a private address to get started.",
+                "点击「发现设备」或手动添加局域网地址。",
+              ),
+        );
+        empty.id = "empty";
+        $("rows").append(empty);
+      }
+    }
+    async function load(action = "list") {
+      if (busy || !port || document.hidden || $("modal").open) return;
+      busy = true;
+      try {
+        const result = await rpc(action);
+        if (!$("modal").open) {
+          directory = result.directory;
+          states = result.states;
+          render();
+          $("error").textContent = "";
+        }
+      } catch (e) {
+        $("error").textContent = e.message;
+        directory = { revision: 0, devices: [] };
+        states = {};
+        render();
+      } finally {
+        busy = false;
+      }
+    }
+    function dialog(title, fields, changes) {
+      $("heading").textContent = title;
+      $("fields").replaceChildren(...fields);
+      $("issue").textContent = "";
+      $("remove").hidden = true;
+      $("save").hidden = !changes;
+      $("save").onclick = () => commit(changes());
+      $("modal").showModal();
+    }
+    async function commit(devices) {
+      if (!devices.length && directory.devices.length === 0) return;
+      $("save").disabled = $("remove").disabled = true;
+      try {
+        const result = await rpc("save", {
+          devices,
+          revision: directory.revision,
+        });
+        directory = result.directory;
+        states = result.states;
+        render();
+        $("modal").close();
+        $("error").textContent = "";
+      } catch (e) {
+        $("issue").textContent = e.message;
+      } finally {
+        $("save").disabled = $("remove").disabled = false;
+      }
+    }
+    function editor(device) {
+      const d = { ...device },
+        inputs = {};
+      const fields = Object.entries({
+        name: t("Name", "名称"),
+        address: t(
+          "Private IPv4 or .local[:port]",
+          "内网 IPv4 或 .local 主机名，可附端口",
+        ),
+        model: t("Model", "型号"),
+        group: t("Group", "分组"),
+        note: t("Notes", "备注"),
+      }).map(([key, title]) => {
+        const label = make("label", title),
+          input = document.createElement("input");
+        input.value = d[key] || "";
+        input.id = "field-" + key;
+        inputs[key] = input;
+        label.append(input);
+        return label;
+      });
+      dialog(
+        device ? t("Edit device", "编辑设备") : t("Add device", "添加设备"),
+        fields,
+        () => {
+          for (const [key, input] of Object.entries(inputs))
+            d[key] = input.value.trim();
+          if (device && device.address !== d.address) {
+            delete d.discoveryId;
+            delete d.hostname;
+          }
+          return device
+            ? directory.devices.map((a) => (a === device ? d : a))
+            : [...directory.devices, d];
+        },
+      );
+      $("remove").hidden = !device;
+      $("remove").onclick = () => {
+        $("fields").replaceChildren(
+          make(
+            "p",
+            t("Remove from this directory? ", "确认从目录移除？ ") +
+              device.name,
+          ),
+        );
+        $("remove").hidden = true;
+        $("save").onclick = () =>
+          commit(directory.devices.filter((a) => a !== device));
+      };
+    }
+    $("scan").onclick = async () => {
+      $("scan").disabled = true;
+      $("scan").textContent = t("Discovering…", "正在发现…");
+      try {
+        const candidates = await rpc("discover");
+        const picks = candidates.map((d) => {
+          const label = make("label", "");
+          label.className = "pick";
+          const check = document.createElement("input");
+          check.type = "checkbox";
+          check.disabled = directory.devices.some(
+            (a) => a.address === d.address || a.discoveryId === d.discoveryId,
+          );
+          label.append(
+            check,
+            document.createTextNode(
+              " " +
+                d.name +
+                " · " +
+                d.address +
+                (check.disabled
+                  ? t(" (existing or conflict)", "（已添加或冲突）")
+                  : ""),
+            ),
+          );
+          return { label, check, d };
+        });
+        dialog(
+          t("Discovered devices", "发现的设备"),
+          picks.length
+            ? picks.map((p) => p.label)
+            : [
+                make(
+                  "p",
+                  t(
+                    "No announcements found. Try manual entry.",
+                    "没有发现设备，可手动添加。",
+                  ),
+                ),
+              ],
+          picks.length
+            ? () => [
+                ...directory.devices,
+                ...picks.filter((p) => p.check.checked).map((p) => p.d),
+              ]
+            : null,
+        );
+      } catch (e) {
+        $("error").textContent = e.message;
+      } finally {
+        $("scan").disabled = false;
+        labels();
+      }
+    };
+    $("export").onclick = () => {
+      const url = URL.createObjectURL(
+        new Blob(
+          [JSON.stringify({ version: 1, devices: directory.devices }, null, 2)],
+          { type: "application/json" },
+        ),
+      );
+      const a = make("a", "");
+      a.href = url;
+      a.download = "devices.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+    };
+    $("import").onclick = () => $("file").click();
+    $("file").onchange = async () => {
+      const file = $("file").files[0];
+      $("file").value = "";
+      if (!file) return;
+      try {
+        if (file.size > 524288) throw Error();
+        const data = JSON.parse(await file.text());
+        if (
+          data.version !== 1 ||
+          !Array.isArray(data.devices) ||
+          !data.devices.length ||
+          data.devices.length > 100
+        )
+          throw Error();
+        dialog(
+          t("Review import", "检查导入内容"),
+          [
+            make(
+              "p",
+              t(
+                "Append these entries? Saving starts local health checks. Duplicates cancel the entire import.",
+                "确认追加以下设备？保存会启动内网检测，重复项会取消整次导入。",
+              ),
+            ),
+            ...data.devices.map((d) => make("div", d.name + " · " + d.address)),
+          ],
+          () => [...directory.devices, ...data.devices],
+        );
+      } catch {
+        $("error").textContent = t("Invalid directory file", "目录文件无效");
+      }
+    };
+    $("cancel").onclick = () => $("modal").close();
+    $("modal").addEventListener("cancel", (e) => {
+      if ($("save").disabled) e.preventDefault();
+    });
+    $("add").onclick = () => editor();
+    $("refresh").onclick = () => load("refresh");
+    $("lang").onclick = () => {
+      zh = !zh;
+      labels();
+    };
+    $("q").oninput = $("group").onchange = render;
+    labels();
+    window.addEventListener("message", (e) => {
+      if (
+        port ||
+        e.source !== parent ||
+        e.data !== "blikvm-manager" ||
+        !e.ports[0]
+      )
+        return;
+      port = e.ports[0];
+      port.onmessage = ({ data }) => pending.get(data.seq)?.(data.result);
+      load();
+      setInterval(() => load(), 2500);
+      document.addEventListener("visibilitychange", () => load());
+    });
+  </script>
+</html>
