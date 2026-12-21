@@ -70,6 +70,10 @@
     a:hover {
       border-color: #1988dd;
     }
+    a[aria-disabled] {
+      opacity: 0.45;
+      cursor: default;
+    }
     button:disabled {
       cursor: wait;
       opacity: 0.6;
@@ -183,7 +187,8 @@
     ><button id="lang">中文</button>
   </header>
   <nav>
-    <input type="search" id="q" /><select id="group"></select
+    <select id="mode"></select
+    ><input type="search" id="q" /><select id="group"></select
     ><button id="refresh"></button><button id="scan"></button
     ><button id="add" class="primary"></button>
   </nav>
@@ -244,11 +249,50 @@
         port.postMessage({ seq: id, action, directory: data });
       });
     }
+    const modes = ["lan", "vpn", "wan", "mdns"];
+    const overrides = new Map();
+    function addresses(d) {
+      return {
+        lan: d.address || d.hostname,
+        vpn: d.vpn,
+        wan: d.wan,
+        mdns:
+          d.hostname || (/\.local(:[0-9]+)?$/.test(d.address) ? d.address : ""),
+      };
+    }
+    function modeLabel(mode) {
+      return {
+        lan: t("LAN", "局域网"),
+        vpn: "VPN",
+        wan: t("Public", "公网"),
+        mdns: "mDNS",
+      }[mode];
+    }
+    function setMode(mode) {
+      overrides.clear();
+      $("mode").value = mode;
+      render();
+    }
+    $("mode").onchange = () => {
+      setMode($("mode").value);
+      port?.postMessage({ action: "setMode", mode: $("mode").value });
+    };
     function labels() {
       document.documentElement.lang = zh ? "zh-CN" : "en";
-      $("q").placeholder = t("Search name, IP or notes", "搜索名称、IP 或备注");
+      $("q").placeholder = t(
+        "Search alias, address or notes",
+        "搜索别名、地址或备注",
+      );
       $("q").ariaLabel = $("q").placeholder;
       $("group").ariaLabel = t("Group", "分组");
+      const current = $("mode").value || "lan";
+      $("mode").ariaLabel = t("Default network", "默认网络");
+      $("mode").replaceChildren(
+        ...modes.map(
+          (m) => new Option(t("Default · ", "默认 · ") + modeLabel(m), m),
+        ),
+      );
+      $("mode").value = current;
       const words = {
         lang: zh ? "English" : "中文",
         refresh: t("Refresh", "刷新"),
@@ -287,7 +331,12 @@
       for (const d of directory.devices) {
         if ($("group").value && d.group !== $("group").value) continue;
         if (!Object.values(d).join(" ").toLowerCase().includes(query)) continue;
-        const s = states[d.address] || { status: "unknown" };
+        const probe = d.address || d.hostname;
+        const s = states[probe] || { status: "unknown" };
+        const key = JSON.stringify([d.address, d.hostname, d.vpn, d.wan]);
+        const entries = addresses(d);
+        const selected = overrides.get(key) || $("mode").value;
+        const target = entries[selected];
         const row = make("div", "");
         row.className = "line";
         const name = make("div", "");
@@ -295,9 +344,29 @@
           make("b", d.name),
           make("small", [d.model, d.group, d.note].filter(Boolean).join(" · ")),
         );
-        const addr = make("div", d.address);
-        addr.append(make("small", d.hostname || ""));
-        const status = make("span", statuses[s.status]);
+        const addr = make("div", "");
+        const picker = make("select", "");
+        picker.ariaLabel = d.name + t(" network", " 访问网络");
+        for (const m of modes) {
+          const opt = new Option(modeLabel(m), m);
+          opt.disabled = !entries[m];
+          picker.add(opt);
+        }
+        picker.value = selected;
+        picker.onchange = () => {
+          if (picker.value === $("mode").value) overrides.delete(key);
+          else overrides.set(key, picker.value);
+          render();
+        };
+        addr.append(
+          picker,
+          make("small", target || t("Not configured", "未配置")),
+        );
+
+        const status = make(
+          "span",
+          probe ? statuses[s.status] : t("Unchecked", "未检测"),
+        );
         status.className = s.status;
         if (s.lastSeen)
           status.append(
@@ -308,7 +377,8 @@
             ),
           );
         const link = make("a", t("Open ↗", "进入 ↗"));
-        link.href = "https://" + d.address + "/";
+        if (target) link.href = "https://" + target + "/";
+        else link.setAttribute("aria-disabled", "true");
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         const edit = make("button", t("Edit", "编辑"));
@@ -341,7 +411,10 @@
       busy = true;
       try {
         const result = await rpc(action);
-        if (!$("modal").open) {
+        if (
+          !$("modal").open &&
+          !document.activeElement?.matches("#rows select")
+        ) {
           directory = result.directory;
           states = result.states;
           render();
@@ -388,10 +461,16 @@
       const d = { ...device },
         inputs = {};
       const fields = Object.entries({
-        name: t("Name", "名称"),
+        name: t("Device alias", "设备别名"),
         address: t(
-          "Private IPv4 or .local[:port]",
-          "内网 IPv4 或 .local 主机名，可附端口",
+          "LAN · Private IPv4[:port]",
+          "局域网 · 内网 IPv4（可附端口）",
+        ),
+        vpn: t("VPN · IPv4[:port]", "VPN · IPv4（可附端口）"),
+        wan: t("Public domain[:port]", "公网域名（可附端口）"),
+        hostname: t(
+          "mDNS · name.local[:port]",
+          "mDNS · 主机名.local（可附端口）",
         ),
         model: t("Model", "型号"),
         group: t("Group", "分组"),
@@ -413,7 +492,6 @@
             d[key] = input.value.trim();
           if (device && device.address !== d.address) {
             delete d.discoveryId;
-            delete d.hostname;
           }
           return device
             ? directory.devices.map((a) => (a === device ? d : a))
@@ -526,7 +604,12 @@
                 "确认追加以下设备？保存会启动内网检测，重复项会取消整次导入。",
               ),
             ),
-            ...data.devices.map((d) => make("div", d.name + " · " + d.address)),
+            ...data.devices.map((d) =>
+              make(
+                "div",
+                d.name + " · " + (d.address || d.hostname || d.vpn || d.wan),
+              ),
+            ),
           ],
           () => [...directory.devices, ...data.devices],
         );
@@ -555,7 +638,10 @@
       )
         return;
       port = e.ports[0];
-      port.onmessage = ({ data }) => pending.get(data.seq)?.(data.result);
+      port.onmessage = ({ data }) => {
+        if (modes.includes(data.mode)) setMode(data.mode);
+        else pending.get(data.seq)?.(data.result);
+      };
       load();
       setInterval(() => load(), 2500);
       document.addEventListener("visibilitychange", () => load());

@@ -173,7 +173,10 @@ func (m *Manager) snapshot(refresh bool) map[string]any {
 	now := time.Now()
 	due := []string{}
 	for _, d := range m.dir.Devices {
-		key := d.Address
+		key := d.probeAddress()
+		if key == "" {
+			continue
+		}
 		s := m.states[key]
 		if s == nil {
 			s = &Observation{Status: "unknown"}
